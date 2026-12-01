@@ -40,7 +40,7 @@ function updateProfile(user){
 
  // Header button: update both states, not only the original login state
  document.querySelectorAll('.top-actions .signin, .top-actions [data-modal="login"], .top-actions [data-modal="logout"]').forEach(el=>{
-  el.textContent=signedIn?'SIGN OUT':'SIGN IN';
+  el.textContent=signedIn?'SIGN OUT':(logoutInProgress?'SIGNING OUT…':'SIGN IN');
   el.dataset.modal=signedIn?'logout':'login';
   el.setAttribute('aria-label',signedIn?'Sign out':'Sign in');
  });
@@ -91,21 +91,28 @@ function updateProfile(user){
  document.querySelectorAll('[data-auth-required]').forEach(el=>{el.hidden=!signedIn;});
  renderLicenseOverview(null);
 }
+let logoutInProgress=false;
 async function logout(){
  const buttons=[...document.querySelectorAll('[data-modal="logout"]')];
- buttons.forEach(b=>{if(!b.dataset.idleText)b.dataset.idleText=b.textContent.trim();b.disabled=true;b.classList.add('is-loading');b.textContent='SIGNING OUT…';});
+ logoutInProgress=true;
+ buttons.forEach(b=>{b.disabled=true;b.classList.add('is-loading');b.textContent='SIGNING OUT…';});
+ let signedOut=false;
  try{
   const {error}=await supabaseClient.auth.signOut({scope:'local'});
   if(error)throw error;
+  signedOut=true;
   hideModal();
   updateProfile(null);
   renderKey(null);
   keyMessage('You have been signed out.');
  }catch(e){
   keyMessage(e.message||'Could not sign out. Please try again.',true);
+  const session=await currentSession().catch(()=>null);
+  updateProfile(session?.user||null);
  }finally{
-  document.querySelectorAll('[data-modal="logout"]').forEach(b=>{b.disabled=false;b.classList.remove('is-loading');delete b.dataset.idleText;});
-  updateProfile((await currentSession().catch(()=>null))?.user||null);
+  logoutInProgress=false;
+  buttons.forEach(b=>{b.disabled=false;b.classList.remove('is-loading');});
+  if(signedOut){updateProfile(null);renderKey(null);}
  }
 }
 async function currentSession(){const {data,error}=await supabaseClient.auth.getSession();if(error)throw error;return data.session}
@@ -113,13 +120,20 @@ async function invokeAuthedFunction(name,options={}){let session=await currentSe
 async function functionErrorMessage(error){let message=error?.message||'Request failed';try{const response=error?.context;if(response instanceof Response){const body=await response.clone().text();if(body){try{const parsed=JSON.parse(body);message=parsed.message||parsed.error||parsed.msg||body}catch{message=body}}}}catch{}return message}
 async function checkDatabaseHealth(){
  const status=document.getElementById('databaseHealth');
+ const summary=document.getElementById('healthSummary');
  if(!status)return;
  status.textContent='Checking…';status.className='wait';
  try{
-  const response=await fetch(`${SUPABASE_URL}/rest/v1/`,{method:'GET',headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Accept:'application/openapi+json'},cache:'no-store'});
-  if(!response.ok)throw new Error(`HTTP ${response.status}`);
+  const {data,error}=await supabaseClient.rpc('phantomx_health_check');
+  if(error)throw error;
+  if(data!==true)throw new Error('Health check did not return true');
   status.textContent='Connected';status.className='green-text';
- }catch(error){status.textContent='Unavailable';status.className='health-error';}
+  if(summary){summary.textContent='● DATABASE CONNECTED';summary.className='good';}
+ }catch(error){
+  status.textContent='Unavailable';status.className='health-error';
+  if(summary){summary.textContent='● CONNECTION ISSUE';summary.className='good health-error';}
+  console.error('PHANTOM X database health check failed:',error);
+ }
 }
 function keyMessage(text,error=false){const el=document.getElementById('keyStatus');if(el){el.textContent=text;el.classList.toggle('error',error);el.setAttribute('aria-live','polite')}}
 function resetMessage(text,error=false){let el=document.getElementById('resetDeviceStatus');if(!el){el=document.createElement('div');el.id='resetDeviceStatus';el.className='operation-status';el.setAttribute('role','status');document.querySelector('.reset-panel')?.appendChild(el)}el.textContent=text;el.classList.toggle('error',error)}
