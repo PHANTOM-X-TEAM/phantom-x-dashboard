@@ -1,7 +1,7 @@
 /* PHANTOM X website client. Secret keys must never be placed in this file. */
-const pageNames={overview:'Overview',dashboard:'Dashboard',getkey:'Get Key',support:'Support'};
+const pageNames={overview:'Overview',dashboard:'Dashboard',getkey:'Get Key',support:'Support',admin:'Admin Panel'};
 const sidebar=document.getElementById('sidebar'),scrim=document.getElementById('scrim'),modal=document.getElementById('modal');
-function go(page){if(!pageNames[page])return;document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===page));document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('active',n.dataset.page===page));document.getElementById('crumbTitle').textContent=pageNames[page];closeMenu();window.scrollTo({top:0,behavior:'smooth'});if(page==='getkey')refreshKey();}
+function go(page){if(!pageNames[page]||(page==='admin'&&document.getElementById('adminNav')?.hidden))return;document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===page));document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('active',n.dataset.page===page));document.getElementById('crumbTitle').textContent=pageNames[page];closeMenu();window.scrollTo({top:0,behavior:'smooth'});if(page==='getkey')refreshKey();}
 document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
 function openMenu(){sidebar.classList.add('open');scrim.classList.add('show')}function closeMenu(){sidebar.classList.remove('open');scrim.classList.remove('show')}
@@ -151,6 +151,60 @@ async function refreshKey(){const session=await currentSession();if(!session){re
 async function startKeyFlow(){let session;try{session=await currentSession()}catch(e){keyMessage(e.message||'Could not check your login session.',true);return}if(!session){showLogin('signin');return}const b=document.getElementById('startKeyBtn');setBusy(b,true,'Preparing request…');keyMessage('Preparing your secure key request…');try{const {data,error}=await invokeAuthedFunction('start-key',{body:{}});if(error)throw new Error(await functionErrorMessage(error));if(data?.key){renderKey({key_value:data.key,expires_at:data.expiresAt});keyMessage('Your existing active key is ready.');return}if(data?.shortUrl&&/^https:\/\//i.test(data.shortUrl)){sessionStorage.setItem('phantomx_gp_pending','1');keyMessage('Verification started. Redirecting to GPLinks…');window.location.assign(data.shortUrl);return}throw new Error(data?.error||'GPLinks did not return a valid short link.')}catch(e){keyMessage(e.message||'Could not start key request.',true);setBusy(b,false)}}
 async function completeGpReturn(){const params=new URLSearchParams(window.location.search);const token=params.get('gp_return');if(!token)return;sessionStorage.setItem('phantomx_gp_pending','1');go('getkey');renderKey(null);keyMessage('VERIFICATION IN PROGRESS — checking your return and generating your key…');try{const {data,error}=await invokeAuthedFunction('return-key',{body:{token}});if(error)throw new Error(await functionErrorMessage(error));if(data?.success&&data?.key){renderKey({key_value:data.key,expires_at:data.expiresAt});keyMessage('Verification complete. Your PHANTOM X key is ready.');params.delete('gp_return');const clean=window.location.pathname+(params.toString()?'?'+params.toString():'')+window.location.hash;window.history.replaceState({},'',clean)}else throw new Error(data?.error||'Key could not be issued.')}catch(e){keyMessage(`Verification is not complete: ${e.message||'Key generation failed.'}`,true);renderKey(null)}}
 async function resetDevice(){const session=await currentSession().catch(()=>null);if(!session){showLogin('signin');return}const key=document.getElementById('resetKeyInput').value.trim();if(!key){resetMessage('Enter your active key first.',true);return}const b=document.getElementById('resetDeviceBtn');const idle=b.textContent;setBusy(b,true,'RESETTING DEVICE…');resetMessage('Reset request sent. Clearing the saved device binding…');try{const {data,error}=await invokeAuthedFunction('reset-device',{body:{key_value:key}});if(error)throw new Error(await functionErrorMessage(error));if(data?.success===false)throw new Error(data?.message||'The server did not confirm the device reset.');document.getElementById('resetKeyInput').value='';resetMessage(data?.message||'SUCCESS — device binding reset. You can now bind this key to another device. Your key expiry has not changed.');}catch(e){resetMessage(e.message||'Device reset failed. Please try again.',true)}finally{setBusy(b,false);b.textContent=idle}}
+async function callAdmin(action,payload={}){
+ const {data,error}=await invokeAuthedFunction('admin-generate-key',{body:{action,...payload}});
+ if(error)throw new Error(await functionErrorMessage(error));
+ if(data?.error)throw new Error(data.error);
+ return data;
+}
+async function initAdminAccess(user){
+ const nav=document.getElementById('adminNav');
+ if(!nav)return;
+ nav.hidden=true;
+ if(!user)return;
+ try{const result=await callAdmin('check');if(result?.is_admin){nav.hidden=false;}}
+ catch(error){console.warn('Admin access check:',error.message);}
+}
+function adminMessage(message,type=''){
+ const el=document.getElementById('adminKeyResult');if(!el)return;
+ el.className='admin-result'+(type?' '+type:'');el.textContent=message;
+}
+async function loadAdminHistory(){
+ const box=document.getElementById('adminHistoryList');if(!box)return;
+ box.textContent='Loading generation history…';
+ try{
+  const result=await callAdmin('history');const rows=result.history||[];
+  if(!rows.length){box.textContent='No manually generated keys yet.';return;}
+  box.replaceChildren();
+  rows.forEach(row=>{
+   const item=document.createElement('div');item.className='admin-history-row';
+   const key=document.createElement('b');key.textContent=row.key_value;
+   const target=document.createElement('span');target.textContent='Account: '+(row.target_email||row.target_user_id);
+   const expiry=document.createElement('span');expiry.textContent='Expires: '+new Date(row.expires_at).toLocaleString();
+   const created=document.createElement('span');created.textContent='Created: '+new Date(row.created_at).toLocaleString();
+   item.append(key,target,created,expiry);box.append(item);
+  });
+ }catch(error){box.textContent=error.message||'Could not load admin history.';}
+}
+async function generateAdminKey(event){
+ event.preventDefault();const btn=document.getElementById('adminGenerateBtn');
+ const email=document.getElementById('adminTargetEmail').value.trim();
+ const duration=Number(document.getElementById('adminDuration').value);
+ setBusy(btn,true,'GENERATING…');adminMessage('Creating license securely…');
+ try{
+  const result=await callAdmin('generate',{email,duration_hours:duration});
+  adminMessage('License created successfully. Target: '+result.email+' · Validity: '+result.duration_hours+' hours','success');
+  const key=document.createElement('code');key.className='admin-key';key.textContent=result.key;
+  const copy=document.createElement('button');copy.className='secondary compact';copy.type='button';copy.textContent='COPY KEY';copy.addEventListener('click',()=>navigator.clipboard.writeText(result.key).then(()=>adminMessage('Key copied successfully.','success')).catch(()=>adminMessage('Copy failed. Select the key and copy it manually.','error')));
+  document.getElementById('adminKeyResult').append(key,copy);
+  await loadAdminHistory();
+ }catch(error){adminMessage(error.message||'Could not generate key.','error');}
+ finally{setBusy(btn,false);}
+}
+document.getElementById('adminKeyForm')?.addEventListener('submit',generateAdminKey);
+document.getElementById('adminRefreshHistory')?.addEventListener('click',loadAdminHistory);
+document.getElementById('adminNav')?.addEventListener('click',loadAdminHistory);
+
 document.addEventListener('click',event=>{const trigger=event.target.closest('[data-modal]');if(!trigger)return;const action=trigger.dataset.modal;if(action==='login'){event.preventDefault();showLogin('signin')}else if(action==='logout'){event.preventDefault();logout()}else if(action==='notice'){event.preventDefault();document.getElementById('modalSymbol').textContent='♧';document.getElementById('modalLabel').textContent='PHANTOM X';document.getElementById('modalTitle').textContent='Notifications';document.getElementById('modalText').textContent='Follow the official Telegram community for announcements and updates.';document.getElementById('modalOkay').style.display='block';modal.classList.add('show')}});
 document.getElementById('modalX').addEventListener('click',hideModal);document.getElementById('modalOkay').addEventListener('click',hideModal);modal.addEventListener('click',e=>{if(e.target===modal)hideModal()});document.addEventListener('keydown',e=>{if(e.key==='Escape'){hideModal();closeMenu()}});
 document.querySelectorAll('.faq-item button').forEach(b=>b.addEventListener('click',()=>{const item=b.closest('.faq-item'),was=item.classList.contains('open');document.querySelectorAll('.faq-item').forEach(x=>x.classList.remove('open'));if(!was)item.classList.add('open')}));
@@ -161,6 +215,7 @@ supabaseClient.auth.onAuthStateChange((event,session)=>{
  const sequence=++authEventSequence;
  const user=session?.user||null;
  updateProfile(user);
+ initAdminAccess(user);
  if(new URLSearchParams(window.location.search).has('gp_return')){go('getkey');keyMessage('VERIFICATION IN PROGRESS — preparing your key…');}
  queueMicrotask(async()=>{
   if(sequence!==authEventSequence)return;
