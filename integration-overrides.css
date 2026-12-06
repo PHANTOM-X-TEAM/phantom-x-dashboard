@@ -1,0 +1,10 @@
+/* PHANTOM X integration overrides */
+.sysbox, .bottom-grid .system, .section-line .preview { display: none !important; }
+#pxMessage { width: 100%; box-sizing: border-box; }
+#getkey .key-empty { min-height: 300px; }
+#getkey .key-empty .key-meta { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid rgba(255,255,255,.08); text-align:left; }
+#getkey .key-empty .key-meta span { color:#999; font-size:11px; letter-spacing:1px; }
+#getkey .key-empty .key-meta b { color:#f2f2f2; font-size:12px; text-align:right; }
+#getkey .key-empty .key-value { margin:18px 0; padding:14px; border:1px dashed rgba(220,35,45,.55); border-radius:10px; color:#fff; font:600 15px monospace; overflow-wrap:anywhere; }
+#getkey .key-empty .secondary { display:block; width:100%; }
+button:disabled { opacity:.6; cursor:wait; }
