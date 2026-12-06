@@ -151,54 +151,92 @@ async function refreshKey(){const session=await currentSession();if(!session){re
 async function startKeyFlow(){let session;try{session=await currentSession()}catch(e){keyMessage(e.message||'Could not check your login session.',true);return}if(!session){showLogin('signin');return}const b=document.getElementById('startKeyBtn');setBusy(b,true,'Preparing request…');keyMessage('Preparing your secure key request…');try{const {data,error}=await invokeAuthedFunction('start-key',{body:{}});if(error)throw new Error(await functionErrorMessage(error));if(data?.key){renderKey({key_value:data.key,expires_at:data.expiresAt});keyMessage('Your existing active key is ready.');return}if(data?.shortUrl&&/^https:\/\//i.test(data.shortUrl)){sessionStorage.setItem('phantomx_gp_pending','1');keyMessage('Verification started. Redirecting to GPLinks…');window.location.assign(data.shortUrl);return}throw new Error(data?.error||'GPLinks did not return a valid short link.')}catch(e){keyMessage(e.message||'Could not start key request.',true);setBusy(b,false)}}
 async function completeGpReturn(){const params=new URLSearchParams(window.location.search);const token=params.get('gp_return');if(!token)return;sessionStorage.setItem('phantomx_gp_pending','1');go('getkey');renderKey(null);keyMessage('VERIFICATION IN PROGRESS — checking your return and generating your key…');try{const {data,error}=await invokeAuthedFunction('return-key',{body:{token}});if(error)throw new Error(await functionErrorMessage(error));if(data?.success&&data?.key){renderKey({key_value:data.key,expires_at:data.expiresAt});keyMessage('Verification complete. Your PHANTOM X key is ready.');params.delete('gp_return');const clean=window.location.pathname+(params.toString()?'?'+params.toString():'')+window.location.hash;window.history.replaceState({},'',clean)}else throw new Error(data?.error||'Key could not be issued.')}catch(e){keyMessage(`Verification is not complete: ${e.message||'Key generation failed.'}`,true);renderKey(null)}}
 async function resetDevice(){const session=await currentSession().catch(()=>null);if(!session){showLogin('signin');return}const key=document.getElementById('resetKeyInput').value.trim();if(!key){resetMessage('Enter your active key first.',true);return}const b=document.getElementById('resetDeviceBtn');const idle=b.textContent;setBusy(b,true,'RESETTING DEVICE…');resetMessage('Reset request sent. Clearing the saved device binding…');try{const {data,error}=await invokeAuthedFunction('reset-device',{body:{key_value:key}});if(error)throw new Error(await functionErrorMessage(error));if(data?.success===false)throw new Error(data?.message||'The server did not confirm the device reset.');document.getElementById('resetKeyInput').value='';resetMessage(data?.message||'SUCCESS — device binding reset. You can now bind this key to another device. Your key expiry has not changed.');}catch(e){resetMessage(e.message||'Device reset failed. Please try again.',true)}finally{setBusy(b,false);b.textContent=idle}}
-async function callAdmin(action,payload={}){
- const {data,error}=await invokeAuthedFunction('admin-generate-key',{body:{action,...payload}});
+async function callPaidAdmin(action,payload={}){
+ const {data,error}=await invokeAuthedFunction('paid-license-admin',{body:{action,...payload}});
  if(error)throw new Error(await functionErrorMessage(error));
  if(data?.error)throw new Error(data.error);
- return data;
+ if(data?.success===false)throw new Error(data.message||'Admin request was not successful.');
+ return data||{};
 }
 async function initAdminAccess(user){
  const nav=document.getElementById('adminNav');
  if(!nav)return;
  nav.hidden=true;
  if(!user)return;
- try{const result=await callAdmin('check');if(result?.is_admin){nav.hidden=false;}}
- catch(error){console.warn('Admin access check:',error.message);}
+ try{
+  // The paid-license-admin endpoint verifies phantomx_admins on every request.
+  await callPaidAdmin('list');
+  nav.hidden=false;
+  const activePage=document.getElementById('admin');
+  if(activePage?.classList.contains('active'))loadAdminHistory();
+ }catch(error){console.warn('Admin access check:',error.message);}
 }
 function adminMessage(message,type=''){
  const el=document.getElementById('adminKeyResult');if(!el)return;
  el.className='admin-result'+(type?' '+type:'');el.textContent=message;
 }
+function adminValue(record,...names){for(const name of names){if(record?.[name]!==undefined&&record[name]!==null)return record[name]}return ''}
+function adminDate(value){if(!value)return '—';const d=new Date(value);return Number.isNaN(d.getTime())?'—':d.toLocaleString()}
 async function loadAdminHistory(){
  const box=document.getElementById('adminHistoryList');if(!box)return;
- box.textContent='Loading generation history…';
+ box.textContent='Loading paid license keys…';
  try{
-  const result=await callAdmin('history');const rows=result.history||[];
-  if(!rows.length){box.textContent='No manually generated keys yet.';return;}
+  const result=await callPaidAdmin('list');
+  const rows=Array.isArray(result.keys)?result.keys:Array.isArray(result.records)?result.records:Array.isArray(result.rows)?result.rows:Array.isArray(result.licenses)?result.licenses:Array.isArray(result.items)?result.items:Array.isArray(result.data)?result.data:[];
+  if(!rows.length){box.textContent='No paid license keys created yet.';return;}
   box.replaceChildren();
   rows.forEach(row=>{
-   const item=document.createElement('div');item.className='admin-history-row';
-   const key=document.createElement('b');key.textContent=row.key_value;
-   const target=document.createElement('span');target.textContent='Account: '+(row.target_email||row.target_user_id);
-   const expiry=document.createElement('span');expiry.textContent='Expires: '+new Date(row.expires_at).toLocaleString();
-   const created=document.createElement('span');created.textContent='Created: '+new Date(row.created_at).toLocaleString();
-   item.append(key,target,created,expiry);box.append(item);
+   const item=document.createElement('div');item.className='admin-history-row paid-key-row';
+   const customer=document.createElement('b');customer.textContent=String(adminValue(row,'customer_name')||'Unnamed customer');
+   const key=document.createElement('code');key.className='admin-key';key.textContent=String(adminValue(row,'key_value')||'—');
+   const status=document.createElement('span');status.className='paid-key-status';status.textContent=String(adminValue(row,'status')||'unknown').toUpperCase();
+   const created=document.createElement('span');created.textContent='Created: '+adminDate(adminValue(row,'created_at'));
+   const expiry=document.createElement('span');expiry.textContent='Expires: '+adminDate(adminValue(row,'expires_at'));
+   const activated=document.createElement('span');activated.textContent='Activated: '+adminDate(adminValue(row,'activated_at'));
+   const device=document.createElement('span');device.textContent='Device ID: '+(adminValue(row,'device_id')||'Not bound');
+   const actions=document.createElement('div');actions.className='paid-key-actions';
+   const copy=document.createElement('button');copy.type='button';copy.className='secondary compact';copy.textContent='COPY KEY';copy.addEventListener('click',()=>navigator.clipboard.writeText(String(adminValue(row,'key_value')||'')).then(()=>adminMessage('Key copied.','success')).catch(()=>adminMessage('Copy failed. Select the key and copy it manually.','error')));
+   const reset=document.createElement('button');reset.type='button';reset.className='secondary compact';reset.textContent='RESET DEVICE';
+   reset.disabled=!adminValue(row,'device_id')||String(adminValue(row,'status')).toLowerCase()!=='activated';
+   reset.addEventListener('click',()=>resetPaidKeyDevice(row,reset));
+   actions.append(copy,reset);
+   item.append(customer,key,status,created,expiry,activated,device,actions);box.append(item);
   });
- }catch(error){box.textContent=error.message||'Could not load admin history.';}
+ }catch(error){box.textContent=error.message||'Could not load paid key history.';}
+}
+async function resetPaidKeyDevice(row,button){
+ const id=adminValue(row,'id');if(!id){adminMessage('Cannot reset device: this record has no ID.','error');return;}
+ setBusy(button,true,'RESETTING…');
+ try{
+  await callPaidAdmin('reset_device',{id});
+  adminMessage('Device binding reset. Key value, expiry and activation status were kept unchanged.','success');
+  await loadAdminHistory();
+ }catch(error){adminMessage(error.message||'Device reset failed.','error');}
+ finally{setBusy(button,false);}
 }
 async function generateAdminKey(event){
- event.preventDefault();const btn=document.getElementById('adminGenerateBtn');
- const email=document.getElementById('adminTargetEmail').value.trim();
+ event.preventDefault();
+ const btn=document.getElementById('adminGenerateBtn');
+ const customerName=document.getElementById('adminCustomerName').value.trim();
  const duration=Number(document.getElementById('adminDuration').value);
- setBusy(btn,true,'GENERATING…');adminMessage('Creating license securely…');
+ const customKey=document.getElementById('adminCustomKey')?.value.trim()||'';
+ if(!customerName){adminMessage('Enter the customer name first.','error');return;}
+ setBusy(btn,true,'GENERATING…');adminMessage('Creating paid license securely…');
  try{
-  const result=await callAdmin('generate',{email,duration_hours:duration});
-  adminMessage('License created successfully. Target: '+result.email+' · Validity: '+result.duration_hours+' hours','success');
-  const key=document.createElement('code');key.className='admin-key';key.textContent=result.key;
-  const copy=document.createElement('button');copy.className='secondary compact';copy.type='button';copy.textContent='COPY KEY';copy.addEventListener('click',()=>navigator.clipboard.writeText(result.key).then(()=>adminMessage('Key copied successfully.','success')).catch(()=>adminMessage('Copy failed. Select the key and copy it manually.','error')));
-  document.getElementById('adminKeyResult').append(key,copy);
+  const payload={customer_name:customerName,duration_hours:duration};
+  if(customKey)payload.custom_key=customKey;
+  const result=await callPaidAdmin('create',payload);
+  const record=result.record||result.key_record||result.data||result;
+  const key=adminValue(record,'key_value','key')||adminValue(result,'key_value','key');
+  if(!key)throw new Error('The server did not return the created key. Refresh the history to check whether it was saved.');
+  adminMessage('Paid license created successfully. Validity: '+duration+' hours. Countdown starts from creation.','success');
+  const keyLine=document.createElement('code');keyLine.className='admin-key';keyLine.textContent=key;
+  const copy=document.createElement('button');copy.type='button';copy.className='secondary compact';copy.textContent='COPY KEY';copy.addEventListener('click',()=>navigator.clipboard.writeText(key).then(()=>adminMessage('Key copied successfully.','success')).catch(()=>adminMessage('Copy failed. Select the key and copy it manually.','error')));
+  const resultBox=document.getElementById('adminKeyResult');resultBox.append(keyLine,copy);
+  document.getElementById('adminCustomerName').value='';
+  if(document.getElementById('adminCustomKey'))document.getElementById('adminCustomKey').value='';
   await loadAdminHistory();
- }catch(error){adminMessage(error.message||'Could not generate key.','error');}
+ }catch(error){adminMessage(error.message||'Could not create paid license.','error');}
  finally{setBusy(btn,false);}
 }
 document.getElementById('adminKeyForm')?.addEventListener('submit',generateAdminKey);
