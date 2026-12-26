@@ -382,6 +382,8 @@
       const data = await callLicenseManager('get_active_key');
       renderKey(data.key || null);
       setText('#healthDatabase', 'Connected');
+      $('#healthDatabase')?.classList.add('green-text');
+      $('#healthDatabase')?.classList.remove('wait');
       setText('#healthNote', 'Authenticated database request succeeded.');
       setText('#sidebarSystemState', 'Backend connected');
       setText('#sidebarSystemDetail', 'License database reachable');
@@ -417,6 +419,8 @@
       }
       if (data.shortUrl && /^https:\/\//i.test(data.shortUrl)) {
         setText('#healthVerification', 'Connected');
+      $('#healthVerification')?.classList.add('green-text');
+      $('#healthVerification')?.classList.remove('wait');
         setText('#healthNote', 'Verification redirect created successfully.');
         setStatus('#keyStatus', 'Verification link created. Redirecting…');
         updateLoading('REDIRECTING TO VERIFICATION', 'Keep this page open while GPLinks loads…');
@@ -450,6 +454,8 @@
       renderKey({ key_value: data.key, expires_at: data.expiresAt, status: data.status || 'unused' });
       setStatus('#keyStatus', 'Your PHANTOM X license key is ready.');
       setText('#healthVerification', 'Connected');
+      $('#healthVerification')?.classList.add('green-text');
+      $('#healthVerification')?.classList.remove('wait');
       activityLabel = 'Verification completed';
       params.delete('gp_return');
       const clean = window.location.pathname + (params.toString() ? `?${params}` : '') + window.location.hash;
@@ -493,6 +499,24 @@
     }
   }
   function safeText(value) { return String(value ?? ''); }
+  async function copyTextToClipboard(value, button) {
+    const original = button?.textContent || 'COPY KEY';
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value);
+      else {
+        const field = document.createElement('textarea');
+        field.value = value; field.style.position = 'fixed'; field.style.opacity = '0';
+        document.body.appendChild(field); field.select();
+        const copied = document.execCommand('copy'); field.remove();
+        if (!copied) throw new Error('Clipboard unavailable');
+      }
+      if (button) { button.textContent = 'COPIED ✓'; setTimeout(() => { button.textContent = original; }, 1600); }
+      return true;
+    } catch (_) {
+      if (button) button.textContent = 'COPY FAILED';
+      return false;
+    }
+  }
   async function loadPaidKeys() {
     if (!isAdmin) return;
     const list = $('#adminKeyList');
@@ -509,17 +533,25 @@
         const key = document.createElement('code'); key.className = 'admin-key'; key.textContent = row.key_value || '';
         const details = document.createElement('span'); details.textContent = `${String(row.status || '').toUpperCase()} · ${row.duration_hours}h · ${row.expires_at ? new Date(row.expires_at).toLocaleString() : 'Expiry starts on activation'}`;
         card.append(customer, key, details);
+        const actions = document.createElement('div'); actions.className = 'admin-key-actions';
+        const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'secondary'; copy.textContent = 'COPY KEY';
+        copy.addEventListener('click', () => copyTextToClipboard(row.key_value || '', copy));
+        actions.append(copy);
         if (row.status === 'activated') {
-          const reset = document.createElement('button'); reset.className = 'secondary'; reset.textContent = 'RESET DEVICE';
+          const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'secondary danger-outline'; reset.textContent = 'RESET DEVICE';
           reset.addEventListener('click', async () => {
             const approved = await askWebsiteConfirm({ title: 'Reset paid license device?', message: 'The same paid key can be activated on another device. Its existing expiry time will NOT restart.', confirmText: 'RESET DEVICE' });
             if (!approved) return;
-            reset.disabled = true;
-            try { await callLicenseManager('paid_reset_device', { id: row.id }); await loadPaidKeys(); }
-            catch (error) { setStatus('#adminCreateResult', error.message || 'Paid device reset failed.', true); reset.disabled = false; }
+            reset.disabled = true; reset.textContent = 'RESETTING…';
+            try {
+              await callLicenseManager('paid_reset_device', { id: row.id });
+              setStatus('#adminCreateResult', 'Device binding reset. Expiry time remains unchanged.');
+              await loadPaidKeys();
+            } catch (error) { setStatus('#adminCreateResult', error.message || 'Paid device reset failed.', true); reset.disabled = false; reset.textContent = 'RESET DEVICE'; }
           });
-          card.append(reset);
+          actions.append(reset);
         }
+        card.append(actions);
         list.append(card);
       });
     } catch (error) {
@@ -543,7 +575,9 @@
       if (key) {
         const result = $('#adminCreateResult');
         const code = document.createElement('code'); code.className = 'admin-key'; code.textContent = key;
-        result.append(code);
+        const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'secondary'; copy.textContent = 'COPY KEY';
+        copy.addEventListener('click', () => copyTextToClipboard(key, copy));
+        result.append(code, copy);
       }
       $('#adminCustomer').value = '';
       await loadPaidKeys();
