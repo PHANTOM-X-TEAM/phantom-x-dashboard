@@ -110,3 +110,11 @@ button:disabled{opacity:.6;cursor:wait}
 .px-confirm-actions button{min-width:130px}
 .px-confirm-actions .danger-action{background:linear-gradient(110deg,#e51c2b,#a90f1b);border-color:#f13c49}
 @media(max-width:480px){.px-confirm-card{padding:24px 18px 18px}.px-confirm-actions{display:grid;grid-template-columns:1fr 1fr}.px-confirm-actions button{min-width:0;width:100%}.license-overview-key{font-size:11px}}
+
+/* PHANTOM X admin actions and live connection indicators */
+#healthDatabase.green-text,
+#healthVerification.green-text { color: #58d6a0 !important; font-weight: 700; }
+.admin-key-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.admin-key-actions button { min-width: 112px; padding: 10px 14px; font-size: 9px; letter-spacing: .8px; }
+.danger-outline { border-color: #71303a !important; color: #ff737d !important; }
+.danger-outline:hover { background: #32171d !important; }
