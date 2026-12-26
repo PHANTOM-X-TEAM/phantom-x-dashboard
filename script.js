@@ -100,6 +100,38 @@
   scrim?.addEventListener('click', closeMenu);
 
   function hideModal() { modal?.classList.remove('show'); }
+  function askWebsiteConfirm({ title = 'Confirm action', message = 'Continue?', confirmText = 'CONFIRM', danger = true } = {}) {
+    return new Promise(resolve => {
+      let layer = $('#pxConfirmDialog');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.id = 'pxConfirmDialog';
+        layer.className = 'px-confirm-backdrop';
+        layer.innerHTML = '<section class="px-confirm-card" role="dialog" aria-modal="true" aria-labelledby="pxConfirmTitle"><div class="px-confirm-mark">!</div><div class="eyebrow">PHANTOM X SECURITY</div><h3 id="pxConfirmTitle"></h3><p id="pxConfirmMessage"></p><div class="px-confirm-actions"><button type="button" class="secondary" id="pxConfirmCancel">CANCEL</button><button type="button" class="primary" id="pxConfirmAccept">CONFIRM</button></div></section>';
+        document.body.appendChild(layer);
+      }
+      $('#pxConfirmTitle', layer).textContent = title;
+      $('#pxConfirmMessage', layer).textContent = message;
+      const accept = $('#pxConfirmAccept', layer);
+      accept.textContent = confirmText;
+      accept.classList.toggle('danger-action', !!danger);
+      layer.classList.add('show');
+      const finish = value => { layer.classList.remove('show'); cleanup(); resolve(value); };
+      const yes = () => finish(true), no = () => finish(false);
+      const outside = event => { if (event.target === layer) no(); };
+      const keydown = event => { if (event.key === 'Escape') no(); };
+      function cleanup() {
+        accept.removeEventListener('click', yes);
+        $('#pxConfirmCancel', layer).removeEventListener('click', no);
+        layer.removeEventListener('click', outside);
+        document.removeEventListener('keydown', keydown);
+      }
+      accept.addEventListener('click', yes);
+      $('#pxConfirmCancel', layer).addEventListener('click', no);
+      layer.addEventListener('click', outside);
+      document.addEventListener('keydown', keydown);
+    });
+  }
   function showLogin(mode = 'signin') {
     const signup = mode === 'signup';
     setText('#modalSymbol', 'PX');
@@ -301,6 +333,12 @@
     if (!panel) return;
     if (!key) {
       panel.innerHTML = '<div class="key-orbit">⌑</div><h2>Your key starts here<span>.</span></h2><p>Sign in and start your secure 15-minute verification to receive a 24-hour license key.</p><button class="primary" id="startKeyBtn">⌑ &nbsp; GET KEY <b>→</b></button><small>⬡ &nbsp; Each verification link is unique and expires after 15 minutes.</small><div class="key-status" id="keyStatus" role="status"></div>';
+      const overview = $('#licenseOverview');
+      if (overview) overview.innerHTML = '<span>⌑</span><b id="licenseOverviewTitle">No license found</b><p id="licenseOverviewText">Your license details will appear here after you request a key.</p><button class="primary compact" data-go="getkey">⌑ &nbsp; GET A KEY</button>';
+      setText('#overviewLicense', '— — —');
+      setText('#overviewLicenseDetail', 'No license connected');
+      setText('#licenseTag', 'NOT CONNECTED');
+      $('#licenseTag')?.classList.remove('license-live');
       $('#startKeyBtn')?.addEventListener('click', startKeyFlow);
       return;
     }
@@ -319,10 +357,22 @@
     setText('#overviewLicenseDetail', expiry ? `Expires ${new Date(expiry).toLocaleString()}` : 'Validity starts on first activation');
     setText('#licenseTag', status.toUpperCase());
     $('#licenseTag')?.classList.toggle('license-live', status === 'activated' || status === 'unused');
-    setText('#licenseOverviewTitle', status === 'activated' ? 'License activated' : 'License ready');
-    setText('#licenseOverviewText', expiry ? `Expires ${new Date(expiry).toLocaleString()}` : 'Your 24-hour validity starts when the key is first activated in the app.');
     const overview = $('#licenseOverview');
-    if (overview) { const button = $('button', overview); if (button) button.hidden = true; }
+    if (overview) {
+      overview.replaceChildren();
+      const emblem = document.createElement('span'); emblem.textContent = '⌑';
+      const title = document.createElement('b'); title.textContent = status === 'activated' ? 'License activated' : 'License ready';
+      const detail = document.createElement('p'); detail.textContent = expiry ? `Expires ${new Date(expiry).toLocaleString()}` : 'Your 24-hour validity starts when the key is first activated in the app.';
+      const keyLabel = document.createElement('small'); keyLabel.className = 'license-key-label'; keyLabel.textContent = 'YOUR LICENSE KEY';
+      const keyCode = document.createElement('code'); keyCode.className = 'license-overview-key'; keyCode.textContent = keyValue || 'Key unavailable';
+      const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'secondary license-copy-button'; copy.textContent = 'COPY LICENSE KEY';
+      copy.disabled = !keyValue;
+      copy.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(keyValue); copy.textContent = 'COPIED ✓'; }
+        catch (_) { copy.textContent = 'SELECT KEY TO COPY'; }
+      });
+      overview.append(emblem, title, detail, keyLabel, keyCode, copy);
+    }
   }
   async function refreshKey() {
     if (!currentUser) { renderKey(null); return; }
@@ -413,7 +463,8 @@
   }
   async function resetDevice() {
     if (!currentUser) { showLogin('signin'); return; }
-    if (!confirm('Reset this license device binding? Expiry time will not restart.')) return;
+    const approved = await askWebsiteConfirm({ title: 'Reset device binding?', message: 'This releases the current device so the same license key can be activated on another device. Your expiry time will NOT restart.', confirmText: 'RESET DEVICE' });
+    if (!approved) return;
     const button = $('#resetDeviceBtn');
     setButtonBusy(button, true, 'RESETTING…');
     showLoading('RESETTING DEVICE', 'Updating your device binding securely…');
@@ -461,10 +512,11 @@
         if (row.status === 'activated') {
           const reset = document.createElement('button'); reset.className = 'secondary'; reset.textContent = 'RESET DEVICE';
           reset.addEventListener('click', async () => {
-            if (!confirm('Reset device binding for this paid key? Expiry will not restart.')) return;
+            const approved = await askWebsiteConfirm({ title: 'Reset paid license device?', message: 'The same paid key can be activated on another device. Its existing expiry time will NOT restart.', confirmText: 'RESET DEVICE' });
+            if (!approved) return;
             reset.disabled = true;
             try { await callLicenseManager('paid_reset_device', { id: row.id }); await loadPaidKeys(); }
-            catch (error) { alert(error.message || 'Paid device reset failed.'); reset.disabled = false; }
+            catch (error) { setStatus('#adminCreateResult', error.message || 'Paid device reset failed.', true); reset.disabled = false; }
           });
           card.append(reset);
         }
