@@ -1,174 +1,52 @@
-/* PHANTOM X client. Only the public Supabase key belongs here. */
+/* PHANTOM X — production dashboard client. Public publishable key only. */
 (() => {
-  'use strict';
-  const SUPABASE_URL = 'https://zvlkuqpqcjobpaqbkmwi.supabase.co';
-  const SUPABASE_PUBLIC_KEY = 'sb_publishable_ESKUd3-IoXlHz9KmDUyWOg_ua79sNwp';
-  const pageNames = { overview: 'Overview', dashboard: 'Dashboard', getkey: 'Get Key', support: 'Support' };
-  const $ = (selector, root = document) => root.querySelector(selector);
-  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-  let supabaseClient = null;
-  let authMode = 'signin';
-  let currentUser = null;
-
-  function showPage(page) {
-    if (!pageNames[page]) return;
-    $$('.page').forEach(el => el.classList.toggle('active', el.id === page));
-    $$('.nav').forEach(el => el.classList.toggle('active', el.dataset.page === page));
-    const crumb = $('#crumbTitle'); if (crumb) crumb.textContent = pageNames[page];
-    closeMenu(); window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (page === 'getkey') refreshKey();
-  }
-  function closeMenu() { $('#sidebar')?.classList.remove('open'); $('#scrim')?.classList.remove('show'); }
-  function openMenu() { $('#sidebar')?.classList.add('open'); $('#scrim')?.classList.add('show'); }
-  function hideModal() { $('#modal')?.classList.remove('show'); }
-  function setAuthMessage(message, isError = false) {
-    const el = $('#authMessage'); if (!el) return;
-    el.textContent = message; el.classList.toggle('error', isError);
-  }
-  function setKeyMessage(message, isError = false) {
-    const el = $('#keyStatus'); if (!el) return;
-    el.textContent = message; el.classList.toggle('error', isError);
-  }
-  function showLogin(mode = 'signin') {
-    authMode = mode;
-    const modal = $('#modal'), text = $('#modalText'); if (!modal || !text) return;
-    $('#modalSymbol').textContent = 'PX';
-    $('#modalLabel').textContent = 'ACCOUNT ACCESS';
-    $('#modalTitle').textContent = mode === 'signup' ? 'Create your PHANTOM X account' : 'Sign in to PHANTOM X';
-    text.innerHTML = `
-      <form class="auth-form" id="emailForm">
-        <label for="authEmail">EMAIL / USERNAME</label>
-        <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" required>
-        <label for="authPassword">PASSWORD</label>
-        <input id="authPassword" type="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" minlength="8" placeholder="At least 8 characters" required>
-        <button class="primary full auth-submit" id="emailSubmit" type="submit">${mode === 'signup' ? 'CREATE ACCOUNT' : 'SIGN IN'}</button>
-      </form>
-      <div class="auth-switch">${mode === 'signup' ? 'Already have an account?' : 'New to PHANTOM X?'} <button id="authSwitch" type="button">${mode === 'signup' ? 'Sign in' : 'Create account'}</button></div>
-      ${mode === 'signin' ? '<div class="auth-switch"><button id="forgotPassword" type="button">Forgot password?</button></div>' : '<p class="auth-terms">Use a valid email. Password must be at least 8 characters.</p>'}
-      <div class="auth-message" id="authMessage" role="status"></div>`;
-    const okay = $('#modalOkay'); if (okay) okay.style.display = 'none';
-    modal.classList.add('show');
-    $('#emailForm')?.addEventListener('submit', submitEmailAuth);
-    $('#authSwitch')?.addEventListener('click', () => showLogin(authMode === 'signup' ? 'signin' : 'signup'));
-    $('#forgotPassword')?.addEventListener('click', sendPasswordReset);
-  }
-  async function submitEmailAuth(event) {
-    event.preventDefault();
-    if (!supabaseClient) return setAuthMessage('Login service did not load. Refresh the page and try again.', true);
-    const email = $('#authEmail')?.value.trim(), password = $('#authPassword')?.value;
-    const button = $('#emailSubmit'); if (!email || !password) return;
-    button.disabled = true; setAuthMessage(authMode === 'signup' ? 'Creating account…' : 'Signing in…');
-    try {
-      if (authMode === 'signup') {
-        const { data, error } = await supabaseClient.auth.signUp({ email, password });
-        if (error) throw error;
-        if (data.session) { setAuthMessage('Account created. You are signed in.'); hideModal(); await syncUser(data.user); }
-        else setAuthMessage('Account created. Check your email to confirm it, then sign in.');
-      } else {
-        const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-        setAuthMessage('Signed in successfully.'); hideModal(); await syncUser(data.user);
-      }
-    } catch (error) { setAuthMessage(error.message || 'Authentication failed.', true); }
-    finally { if (button) button.disabled = false; }
-  }
-  async function sendPasswordReset() {
-    const email = $('#authEmail')?.value.trim();
-    if (!email) return setAuthMessage('Enter your account email first.', true);
-    const { error } = await supabaseClient.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    setAuthMessage(error ? error.message : 'Password setup link sent. Open your email to create a password.', !!error);
-  }
-  function showSetPassword() {
-    const modal = $('#modal'), text = $('#modalText'); if (!modal || !text) return;
-    $('#modalSymbol').textContent = 'PX'; $('#modalLabel').textContent = 'SECURE ACCOUNT SETUP'; $('#modalTitle').textContent = 'Create your password';
-    text.innerHTML = `<form class="auth-form" id="newPasswordForm"><label for="newPassword">NEW PASSWORD</label><input id="newPassword" type="password" minlength="8" autocomplete="new-password" required placeholder="At least 8 characters"><label for="confirmPassword">CONFIRM PASSWORD</label><input id="confirmPassword" type="password" minlength="8" autocomplete="new-password" required placeholder="Enter password again"><button class="primary full" id="savePasswordBtn" type="submit">SAVE PASSWORD</button></form><div class="auth-message" id="authMessage" role="status"></div>`;
-    const okay = $('#modalOkay'); if (okay) okay.style.display = 'none'; modal.classList.add('show');
-    $('#newPasswordForm')?.addEventListener('submit', async e => { e.preventDefault(); const password = $('#newPassword').value, confirm = $('#confirmPassword').value, btn = $('#savePasswordBtn'); if (password !== confirm) return setAuthMessage('Passwords do not match.', true); btn.disabled = true; setAuthMessage('Saving password…'); const { error } = await supabaseClient.auth.updateUser({ password }); if (error) setAuthMessage(error.message, true); else { setAuthMessage('Password saved. You can now sign in with email and password.'); setTimeout(() => { hideModal(); showLogin('signin'); }, 900); } btn.disabled = false; });
-  }
-  function updateProfile(user) {
-    currentUser = user || null;
-    const name = user ? (user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'User') : 'Guest User';
-    const guest = $('.guest');
-    if (guest) { const b = $('b', guest), small = $('small', guest), icon = $('span', guest); if (b) b.textContent = name; if (small) small.textContent = user ? 'Signed in' : 'Not signed in'; if (icon) icon.textContent = user ? name[0].toUpperCase() : 'G'; guest.dataset.modal = user ? 'logout' : 'login'; }
-    const welcome = $('#dashboard .welcome');
-    if (welcome) { const h = $('h3', welcome), p = $('p', welcome), btn = $('button', welcome); if (h) h.textContent = name; if (p) p.textContent = user ? 'Your PHANTOM X account is connected.' : 'Sign in to connect your PHANTOM X account.'; if (btn) { btn.textContent = user ? '↪ SIGN OUT' : '↗ SIGN IN'; btn.dataset.modal = user ? 'logout' : 'login'; } }
-    const profile = $('#dashboard .profile');
-    if (profile) { const b = $('b', profile), small = $('small', profile), avatar = $('.big-avatar', profile); if (b) b.textContent = name; if (small) small.textContent = user ? 'Authenticated account' : 'Not authenticated'; if (avatar) avatar.textContent = user ? name[0].toUpperCase() : 'G'; }
-    const info = $$('#dashboard .info b');
-    if (info.length >= 3) { info[0].textContent = user?.id || 'Not available'; info[1].textContent = user?.email || 'Not connected'; info[2].textContent = user?.created_at ? new Date(user.created_at).toLocaleDateString() : '—'; }
-    const tag = $('#dashboard .panel-head .tag'); if (tag) { tag.textContent = user ? 'SIGNED IN' : 'GUEST MODE'; tag.classList.toggle('amber', !user); }
-    $$('[data-modal="login"]').forEach(el => { if (el.classList.contains('guest')) return; el.textContent = user ? 'SIGN OUT' : '↗ Sign in'; el.dataset.modal = user ? 'logout' : 'login'; });
-    if (user) refreshKey(); else renderKey(null);
-  }
-  async function syncUser(user) { updateProfile(user); }
-  async function logout() {
-    const buttons = $$('[data-modal="logout"]'); buttons.forEach(b => b.disabled = true);
-    try { const { error } = await supabaseClient.auth.signOut({ scope: 'local' }); if (error) throw error; hideModal(); updateProfile(null); setKeyMessage('You have been signed out.'); }
-    catch (error) { alert(error.message || 'Could not sign out.'); }
-    finally { buttons.forEach(b => b.disabled = false); }
-  }
-  async function invokeLicenseManager(action, extra = {}) {
-    const { data: sessionData } = await supabaseClient.auth.getSession();
-    const token = sessionData.session?.access_token;
-    if (!token) throw new Error('Please sign in again.');
-    const { data, error } = await supabaseClient.functions.invoke('license-manager', { body: { action, ...extra }, headers: { Authorization: `Bearer ${token}` } });
-    if (error) {
-      let message = error.message || 'License request failed';
-      try { const response = error.context; if (response instanceof Response) { const raw = await response.clone().text(); const parsed = JSON.parse(raw); message = parsed.message || parsed.error || message; } } catch (_) {}
-      throw new Error(message);
-    }
-    if (data?.error) throw new Error(data.error);
-    return data;
-  }
-  function renderKey(key) {
-    const panel = $('#keyResult'); if (!panel) return;
-    if (!key) {
-      panel.innerHTML = `<div class="key-orbit">⌑</div><h2>Your key starts here<span>.</span></h2><p>${currentUser ? 'Your account is ready. Complete the secure verification step to receive a key.' : 'Sign in with your email and password to request your access key.'}</p><button class="primary" id="startKeyBtn">⌑ &nbsp; GET KEY <b>→</b></button><small>One active regular key per account</small>`;
-      $('#startKeyBtn')?.addEventListener('click', startKeyFlow); return;
-    }
-    panel.innerHTML = `<div class="key-live-label">● ${key.status === 'activated' ? 'ACTIVATED KEY' : 'YOUR KEY'}</div><h2>Your access key<span>.</span></h2><div class="key-value" id="keyValue"></div><div class="key-meta"><span>STATUS</span><b>${key.status || 'unused'}</b></div>${key.expires_at ? `<div class="key-meta"><span>EXPIRES</span><b>${new Date(key.expires_at).toLocaleString()}</b></div>` : '<div class="key-meta"><span>VALIDITY</span><b>Starts on first app activation</b></div>'}<button class="primary" id="copyKeyBtn">COPY KEY</button>`;
-    $('#keyValue').textContent = key.key_value;
-    $('#copyKeyBtn')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(key.key_value); setKeyMessage('Key copied.'); } catch (_) { setKeyMessage('Copy unavailable. Select the key and copy it manually.', true); } });
-  }
-  async function refreshKey() {
-    if (!currentUser || !supabaseClient) { renderKey(null); return; }
-    setKeyMessage('Checking your account…');
-    try {
-      const data = await invokeLicenseManager('get_active_key');
-      renderKey(data?.key || null); setKeyMessage(data?.key ? 'Your account key is ready.' : 'No active key found.');
-    } catch (error) { renderKey(null); setKeyMessage(error.message || 'Could not load key information.', true); }
-  }
-  async function startKeyFlow() {
-    if (!currentUser) { showLogin('signin'); return; }
-    const button = $('#startKeyBtn'); if (button) button.disabled = true;
-    setKeyMessage('Starting secure verification…');
-    try {
-      const data = await invokeLicenseManager('start_key');
-      if (data?.key) { renderKey(data.key); setKeyMessage('Key loaded.'); }
-      else if (data?.shortUrl && /^https:\/\//i.test(data.shortUrl)) location.assign(data.shortUrl);
-      else setKeyMessage(data?.message || 'Secure link verification is not connected yet. No key was issued.', true);
-    } catch (error) { setKeyMessage(error.message || 'Could not start key request.', true); }
-    finally { if (button) button.disabled = false; }
-  }
-  function showNotice() {
-    $('#modalSymbol').textContent = 'i'; $('#modalLabel').textContent = 'PHANTOM X'; $('#modalTitle').textContent = 'Notifications';
-    $('#modalText').textContent = 'There are no new notifications right now.'; const okay = $('#modalOkay'); if (okay) okay.style.display = ''; $('#modal')?.classList.add('show');
-  }
-  function init() {
-    // Navigation and modal events are initialized independently of Supabase.
-    $$('[data-page]').forEach(el => el.addEventListener('click', () => showPage(el.dataset.page)));
-    $$('[data-go]').forEach(el => el.addEventListener('click', () => showPage(el.dataset.go)));
-    $('#openMenu')?.addEventListener('click', openMenu); $('#closeMenu')?.addEventListener('click', closeMenu); $('#scrim')?.addEventListener('click', closeMenu);
-    $('#modalX')?.addEventListener('click', hideModal); $('#modalOkay')?.addEventListener('click', hideModal);
-    $('#modal')?.addEventListener('click', e => { if (e.target.id === 'modal') hideModal(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideModal(); closeMenu(); } });
-    $$('[data-modal]').forEach(el => el.addEventListener('click', () => { const type = el.dataset.modal; if (type === 'login') showLogin('signin'); else if (type === 'logout') logout(); else if (type === 'notice' || type === 'key') showNotice(); }));
-    $$('.faq-item button').forEach(btn => btn.addEventListener('click', () => { const item = btn.closest('.faq-item'), wasOpen = item.classList.contains('open'); $$('.faq-item').forEach(x => x.classList.remove('open')); if (!wasOpen) item.classList.add('open'); }));
-    $('#startKeyBtn')?.addEventListener('click', startKeyFlow);
-    if (!window.supabase?.createClient) { console.error('Supabase JS did not load'); return; }
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLIC_KEY);
-    supabaseClient.auth.onAuthStateChange((event, session) => { updateProfile(session?.user || null); if (event === 'PASSWORD_RECOVERY') showSetPassword(); });
-    supabaseClient.auth.getSession().then(({ data, error }) => { if (error) throw error; updateProfile(data.session?.user || null); }).catch(error => console.error('Auth initialization failed:', error));
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+'use strict';
+const SUPABASE_URL='https://zvlkuqpqcjobpaqbkmwi.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY='sb_publishable_ESKUd3-IoXlHz9KmDUyWOg_ua79sNwp';
+const FUNCTION_NAME='license-manager';
+const pageNames={overview:'Overview',dashboard:'Dashboard',getkey:'Get Key',support:'Support'};
+let supabaseClient, currentUser=null, currentLicense=null, lastActivity='—';
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+const setText=(s,v)=>{$$(s).forEach(el=>el.textContent=v)};
+function setStatus(selector,text,ok=false){$$(selector).forEach(el=>{el.textContent=text;el.classList.toggle('green-text',ok);el.classList.toggle('wait',!ok)})}
+function closeMenu(){ $('#sidebar')?.classList.remove('open');$('#scrim')?.classList.remove('show') }
+function go(page){if(!pageNames[page])return;$$('.page').forEach(p=>p.classList.toggle('active',p.id===page));$$('.nav').forEach(n=>n.classList.toggle('active',n.dataset.page===page));const crumb=$('#crumbTitle');if(crumb)crumb.textContent=pageNames[page];closeMenu();window.scrollTo({top:0,behavior:'smooth'});if(page==='getkey')refreshKey();if(page==='dashboard')refreshKey()}
+function hideModal(){ $('#modal')?.classList.remove('show') }
+function setAuthMessage(message,error=false){const el=$('#authMessage');if(el){el.textContent=message;el.classList.toggle('error',error)}}
+function showLogin(mode='signin'){
+ const title=$('#modalTitle'),label=$('#modalLabel'),symbol=$('#modalSymbol'),body=$('#modalText'),okay=$('#modalOkay');
+ if(!body)return;
+ if(title)title.textContent=mode==='signup'?'Create your PHANTOM X account':'Sign in to PHANTOM X';
+ if(label)label.textContent='EMAIL & PASSWORD ACCESS';if(symbol)symbol.textContent='PX';if(okay)okay.style.display='none';
+ body.innerHTML=`<form class="auth-form" id="emailForm"><label for="authEmail">EMAIL ADDRESS</label><input id="authEmail" name="email" type="email" autocomplete="email" placeholder="you@example.com" required><label for="authPassword">PASSWORD</label><input id="authPassword" name="password" type="password" autocomplete="${mode==='signup'?'new-password':'current-password'}" minlength="8" placeholder="At least 8 characters" required><button class="primary full auth-submit" id="emailSubmit" type="submit">${mode==='signup'?'CREATE ACCOUNT':'SIGN IN'}</button></form><div class="auth-switch">${mode==='signup'?'Already have an account?':'New to PHANTOM X?'} <button id="authSwitch" type="button">${mode==='signup'?'Sign in':'Create account'}</button></div><div class="auth-switch"><button id="forgotPassword" type="button">Forgot password?</button></div><div class="auth-message" id="authMessage" role="status" aria-live="polite"></div><p class="auth-terms">Use your PHANTOM X email and password.</p>`;
+ $('#modal')?.classList.add('show');
+ $('#emailForm')?.addEventListener('submit',e=>{e.preventDefault();emailAuth(mode)});
+ $('#authSwitch')?.addEventListener('click',()=>showLogin(mode==='signup'?'signin':'signup'));
+ $('#forgotPassword')?.addEventListener('click',sendPasswordReset);
+}
+async function emailAuth(mode){const email=$('#authEmail')?.value.trim(),password=$('#authPassword')?.value,b=$('#emailSubmit');if(!email||!password)return;b.disabled=true;setAuthMessage(mode==='signup'?'Creating account…':'Signing in…');try{if(mode==='signup'){const {data,error}=await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;if(data.session){hideModal();await applyUser(data.user||data.session.user);setAuthMessage('Account created successfully.')}else{setAuthMessage('Account created. Check your email to confirm, then sign in.')}}else{const {data,error}=await supabaseClient.auth.signInWithPassword({email,password});if(error)throw error;hideModal();await applyUser(data.user);lastActivity='Signed in just now';} }catch(e){setAuthMessage(e.message||'Authentication failed.',true)}finally{if(b)b.disabled=false}}
+async function sendPasswordReset(){const email=$('#authEmail')?.value.trim();if(!email){setAuthMessage('Enter your email address first.',true);return}try{const {error}=await supabaseClient.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(error)throw error;setAuthMessage('Password reset email sent.')}catch(e){setAuthMessage(e.message||'Could not send reset email.',true)}}
+function avatarUrl(user){return user?.user_metadata?.avatar_url||user?.user_metadata?.picture||user?.user_metadata?.photo_url||user?.identities?.[0]?.identity_data?.avatar_url||user?.identities?.[0]?.identity_data?.picture||''}
+function setAvatar(el,user,name){if(!el)return;const url=avatarUrl(user);el.replaceChildren();el.classList.remove('auth-avatar');if(url){const img=document.createElement('img');img.src=url;img.alt='Account profile';img.referrerPolicy='no-referrer';img.onerror=()=>{el.textContent=(name?.[0]||'U').toUpperCase();el.classList.remove('auth-avatar')};el.append(img);el.classList.add('auth-avatar')}else el.textContent=(name?.[0]||'U').toUpperCase()}
+function applyUser(user){currentUser=user||null;const name=user?(user.user_metadata?.full_name||user.user_metadata?.name||user.email?.split('@')[0]||'User'):'Guest User';const email=user?.email||'Not signed in';
+ setText('[data-sidebar-name]',name);setText('[data-sidebar-email]',user?'Signed in': 'Tap to sign in');setText('[data-welcome-name]',name);setText('[data-welcome-caption]',user?'Your PHANTOM X account is connected.':'Sign in to connect your account.');setText('[data-profile-name]',name);setText('[data-profile-caption]',user?'Authenticated account':'Not authenticated');setText('[data-account-id]',user?.id||'Not available');setText('[data-account-email]',email);setText('[data-member-since]',user?.created_at?new Date(user.created_at).toLocaleDateString():'—');setText('[data-account-name]',user?name:'Guest');setText('[data-account-caption]',user?email:'Sign in to view your profile');
+ $$('.avatar-slot').forEach(el=>setAvatar(el,user,name));const tag=$('[data-profile-tag]');if(tag){tag.textContent=user?'ACCOUNT CONNECTED':'SIGNED OUT';tag.classList.toggle('amber',!user)}
+ $$('[data-modal="login"]').forEach(el=>{if(el.classList.contains('guest'))return;el.textContent=user?'SIGN OUT':'SIGN IN';el.dataset.modal=user?'logout':'login'});
+ const guest=$('.guest');if(guest)guest.dataset.modal=user?'logout':'login';
+ const welcomeBtn=$('#dashboard .welcome button');if(welcomeBtn){welcomeBtn.textContent=user?'↪  SIGN OUT':'↗  SIGN IN';welcomeBtn.dataset.modal=user?'logout':'login'}
+ if(!user){currentLicense=null;renderLicense(null);setText('[data-overview-license]','— — —');setText('[data-overview-license-caption]','Sign in to check license');}else{refreshKey();}
+ setText('[data-last-activity]',lastActivity);
+}
+async function currentSession(){const {data,error}=await supabaseClient.auth.getSession();if(error)throw error;return data.session}
+async function invokeLicense(action,body={}){const session=await currentSession();if(!session?.access_token)throw new Error('Please sign in again.');const {data,error}=await supabaseClient.functions.invoke(FUNCTION_NAME,{body:{action,...body},headers:{Authorization:`Bearer ${session.access_token}`}});if(error){let msg=error.message||'License service request failed';try{const response=error.context;if(response instanceof Response){const raw=await response.clone().text();const parsed=JSON.parse(raw);msg=parsed.error||parsed.message||msg}}catch{}throw new Error(msg)}if(data?.error)throw new Error(data.error);return data}
+function renderLicense(key){currentLicense=key||null;const panel=$('[data-license-panel]'),tag=$('[data-license-tag]');if(!panel)return;if(key){if(tag){tag.textContent='LICENSE ACTIVE';tag.classList.remove('amber')}panel.innerHTML=`<span>⌑</span><b>Active license connected</b><p>Your key is linked to this account. Expiry: ${new Date(key.expires_at).toLocaleString()}</p><button class="primary compact" data-go="getkey">VIEW KEY</button>`;panel.querySelector('[data-go]')?.addEventListener('click',()=>go('getkey'));setText('[data-overview-license]','Active');setText('[data-overview-license-caption]',`Expires ${new Date(key.expires_at).toLocaleDateString()}`)}else{if(tag){tag.textContent=currentUser?'ACCOUNT CONNECTED':'NOT CONNECTED';tag.classList.toggle('amber',!currentUser)}panel.innerHTML=`<span>⌑</span><b>No active license</b><p>${currentUser?'Your account is connected. You can request a license key from Get Key.':'Sign in to view or request a license.'}</p><button class="primary compact" data-go="getkey">⌑ &nbsp; GET A KEY</button>`;panel.querySelector('[data-go]')?.addEventListener('click',()=>go('getkey'));setText('[data-overview-license]','No active key');setText('[data-overview-license-caption]',currentUser?'Account connected':'Sign in required')}}
+async function refreshKey(){if(!currentUser){renderLicense(null);return}try{const data=await invokeLicense('get_active_key');const key=data?.key||null;renderLicense(key);if(key){renderKey(key);lastActivity='License checked just now'}else{renderKey(null)}setText('[data-last-activity]',lastActivity);setStatus('[data-health-database]','Connected',true);setStatus('[data-health-license]','Connected',true);setText('[data-health-overall]','● PARTIAL');setText('[data-sidebar-system]','All services checked');setText('[data-sidebar-system-detail]','Database & license API online');setText('[data-overview-system]','Operational');setText('[data-overview-system-caption]','Backend connection verified')}catch(e){renderLicense(null);keyMessage(e.message,true);setStatus('[data-health-database]','Connection failed',false);setStatus('[data-health-license]','Unavailable',false);setText('[data-health-overall]','● ATTENTION');setText('[data-sidebar-system]','Service unavailable');setText('[data-sidebar-system-detail]','Check license-manager logs');setText('[data-overview-system]','Degraded');setText('[data-overview-system-caption]','Backend check failed')}}
+function keyMessage(msg,error=false){const el=$('#keyStatus');if(el){el.textContent=msg;el.classList.toggle('error',error)}}
+function renderKey(key){const panel=$('#keyResult');if(!panel)return;if(!key){panel.innerHTML=`<div class="key-orbit">⌑</div><h2>Your key starts here<span>.</span></h2><p>Sign in and complete verification to receive your key.</p><button class="primary" id="startKeyBtn">⌑ &nbsp; GET KEY <b>→</b></button><small>One active key per account</small>`;$('#startKeyBtn')?.addEventListener('click',startKeyFlow);return}panel.innerHTML=`<div class="key-live-label">● ACTIVE KEY</div><h2>Your access key<span>.</span></h2><div class="key-value" id="keyValue"></div><div class="key-meta"><span>EXPIRES</span><b>${new Date(key.expires_at).toLocaleString()}</b></div><button class="primary" id="copyKeyBtn">COPY KEY</button><small>Your key is ready to use.</small>`;$('#keyValue').textContent=key.key_value;$('#copyKeyBtn')?.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(key.key_value);keyMessage('Key copied.')}catch{keyMessage('Copy failed. Please copy the key manually.',true)}})}
+async function startKeyFlow(){if(!currentUser){showLogin('signin');return}const b=$('#startKeyBtn');if(b)b.disabled=true;keyMessage('Starting secure key request…');try{const data=await invokeLicense('start_key');if(data?.key){renderKey({key_value:data.key,expires_at:data.expiresAt});keyMessage('Your key is ready.');return}if(data?.shortUrl&&/^https:\/\//i.test(data.shortUrl)){location.assign(data.shortUrl);return}throw new Error(data?.message||'Verification service did not return a valid link.')}catch(e){keyMessage(e.message||'Could not start key request.',true);if(b)b.disabled=false}}
+async function logout(){const btns=$$('[data-modal="logout"]');btns.forEach(b=>b.disabled=true);try{const {error}=await supabaseClient.auth.signOut();if(error)throw error;hideModal();lastActivity='Signed out';applyUser(null);keyMessage('You have been signed out.')}catch(e){alert(e.message||'Could not sign out.')}finally{btns.forEach(b=>b.disabled=false)}}
+async function checkServices(){setStatus('[data-health-interface]','Operational',true);setText('[data-health-verification]','Not configured');setText('[data-health-overall]','● PARTIAL');setText('[data-health-note]','Database and license manager are checked live. GPLinks is shown separately until its redirect/return flow is verified.');if(!currentUser){setStatus('[data-health-database]','Sign in required',false);setStatus('[data-health-license]','Sign in required',false);setText('[data-health-overall]','● SIGN IN');setText('[data-sidebar-system]','Interface operational');setText('[data-sidebar-system-detail]','Sign in for backend check');setText('[data-overview-system]','Operational');setText('[data-overview-system-caption]','Dashboard loaded');return}await refreshKey()}
+function bindUI(){ $$('.nav[data-page]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));$$('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));$('#openMenu')?.addEventListener('click',()=>{$('#sidebar')?.classList.add('open');$('#scrim')?.classList.add('show')});$('#closeMenu')?.addEventListener('click',closeMenu);$('#scrim')?.addEventListener('click',closeMenu);$$('[data-modal]').forEach(b=>b.addEventListener('click',()=>{const t=b.dataset.modal;if(t==='login')showLogin('signin');else if(t==='logout')logout();else if(t==='notice'){showLogin('signin');setAuthMessage('Sign in to access your account notifications.')}}));$('#modalX')?.addEventListener('click',hideModal);$('#modalOkay')?.addEventListener('click',hideModal);$('#modal')?.addEventListener('click',e=>{if(e.target.id==='modal')hideModal()});document.addEventListener('keydown',e=>{if(e.key==='Escape'){hideModal();closeMenu()}});$$('.faq-item button').forEach(b=>b.addEventListener('click',()=>{const item=b.closest('.faq-item'),was=item.classList.contains('open');$$('.faq-item').forEach(x=>x.classList.remove('open'));if(!was)item.classList.add('open')}));$('#startKeyBtn')?.addEventListener('click',startKeyFlow)}
+async function init(){bindUI();if(!window.supabase?.createClient){setText('[data-sidebar-system]','Auth library unavailable');return}supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);try{const {data,error}=await supabaseClient.auth.getSession();if(error)throw error;await applyUser(data.session?.user||null);await checkServices();supabaseClient.auth.onAuthStateChange((_event,session)=>{queueMicrotask(async()=>{await applyUser(session?.user||null);await checkServices()})});}catch(e){setText('[data-sidebar-system]','Session check failed');setText('[data-sidebar-system-detail]',e.message||'Refresh the page');}}
+document.addEventListener('DOMContentLoaded',init,{once:true});
 })();
