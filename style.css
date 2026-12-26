@@ -47,19 +47,13 @@ button.is-loading::after{content:'';display:inline-block;width:12px;height:12px;
   display: none !important;
 }
 
-/* Live account identity and authentication */
-.avatar-slot{overflow:hidden;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
-.avatar-slot img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
-.avatar-slot.auth-avatar{padding:0}
-.auth-form{display:grid;gap:10px;margin-top:12px}
-.auth-form label{font-size:11px;letter-spacing:1.5px;color:var(--muted,#999);font-weight:700}
-.auth-form input{width:100%;min-height:48px;padding:12px 14px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#101014;color:#fff;font:inherit;outline:none}
-.auth-form input:focus{border-color:#ed2947;box-shadow:0 0 0 3px rgba(237,41,71,.12)}
-.auth-switch{margin-top:12px;text-align:center;color:#aaa;font-size:13px}
-.auth-switch button{border:0;background:none;color:#ff526a;font:inherit;font-weight:700;padding:4px;cursor:pointer}
-.auth-message{min-height:18px;margin-top:10px;font-size:13px;color:#8fe0b4;text-align:center}
-.auth-message.error,#keyStatus.error{color:#ff687c}
-.key-result{display:grid;justify-items:center;text-align:center;gap:12px}
-.key-result .key-value{max-width:100%;overflow-wrap:anywhere;padding:14px;border:1px dashed rgba(255,70,95,.5);border-radius:10px;font-weight:700;letter-spacing:1px}
-.key-result small{color:#999}
-[data-health-verification]{color:#d8ad65}
+/* PHANTOM X integration overrides */
+.sysbox, .bottom-grid .system, .section-line .preview { display: none !important; }
+#pxMessage { width: 100%; box-sizing: border-box; }
+#getkey .key-empty { min-height: 300px; }
+#getkey .key-empty .key-meta { display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid rgba(255,255,255,.08); text-align:left; }
+#getkey .key-empty .key-meta span { color:#999; font-size:11px; letter-spacing:1px; }
+#getkey .key-empty .key-meta b { color:#f2f2f2; font-size:12px; text-align:right; }
+#getkey .key-empty .key-value { margin:18px 0; padding:14px; border:1px dashed rgba(220,35,45,.55); border-radius:10px; color:#fff; font:600 15px monospace; overflow-wrap:anywhere; }
+#getkey .key-empty .secondary { display:block; width:100%; }
+button:disabled { opacity:.6; cursor:wait; }
